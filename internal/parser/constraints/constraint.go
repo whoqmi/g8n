@@ -1,8 +1,6 @@
 package constraints
 
 import (
-	"fmt"
-
 	"github.com/reglyph/g8n/internal/model"
 	"github.com/reglyph/g8n/internal/printer"
 	"github.com/reglyph/g8n/internal/spec"
@@ -37,7 +35,7 @@ func Order() []Constraint {
 	return []Constraint{StartsWith(), Regex()}
 }
 
-// fieldCtx prefixes validation messages with the field location.
+// fieldCtx names the field in validation messages; the parser adds the location.
 func fieldCtx(f *model.Field) string {
-	return fmt.Sprintf("line %d: variable %s", f.Line, f.Key)
+	return "variable " + f.Key
 }

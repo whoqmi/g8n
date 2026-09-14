@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 
 	"github.com/reglyph/g8n/internal/generator"
 	"github.com/reglyph/g8n/internal/jsonschema"
@@ -16,8 +17,24 @@ import (
 	"github.com/reglyph/g8n/internal/spec"
 )
 
-var ver = "0.0.1"
 var pkgNameRx = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// ver is injected with -ldflags "-X main.ver=...".
+var ver = ""
+
+// version prefers the ldflags-injected version and falls back to the module
+// version go install records, so "go install ...@latest" reports its own tag.
+func version() string {
+	if ver != "" {
+		return ver
+	}
+
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+
+	return "dev"
+}
 
 const (
 	dirPerm  = 0o755
@@ -64,7 +81,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *showVer {
-		emit(stdout, "@reglyph/g8n %s\n", ver)
+		emit(stdout, "@reglyph/g8n %s\n", version())
 		return 0
 	}
 
@@ -105,7 +122,7 @@ func generate(schemaPath, outPath, pkgName, envName, jsonOut, langName string, f
 	}
 
 	if jsonOut != "" {
-		return generateJSONSchema(schema, jsonOut, dryRun, stdout, stderr)
+		return generateJSONSchema(schema, jsonOut, force, dryRun, stdout, stderr)
 	}
 
 	lang, ok := spec.ParseLang(langName)
@@ -226,7 +243,7 @@ func writeIfChanged(outPath string, src []byte, force bool, stderr io.Writer) er
 	return nil
 }
 
-func generateJSONSchema(schema *parser.Schema, path string, dryRun bool, stdout, stderr io.Writer) error {
+func generateJSONSchema(schema *parser.Schema, path string, force, dryRun bool, stdout, stderr io.Writer) error {
 	src, err := jsonschema.Generate(schema)
 	if err != nil {
 		return fmt.Errorf("generate JSON schema: %w", err)
@@ -240,21 +257,7 @@ func generateJSONSchema(schema *parser.Schema, path string, dryRun bool, stdout,
 		return err
 	}
 
-	if dir := filepath.Dir(path); dir != "." {
-		// #nosec G301 -- directories are created in the user's repo with standard permissions
-		if err := os.MkdirAll(dir, dirPerm); err != nil {
-			return fmt.Errorf("mkdir %s: %w", dir, err)
-		}
-	}
-
-	// #nosec G306 -- generated source must stay readable by all users of the repo
-	if err := os.WriteFile(path, src, filePerm); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-
-	emit(stderr, "g8n: wrote %s\n", path)
-
-	return nil
+	return writeIfChanged(path, src, force, stderr)
 }
 
 func basePackageName(out string) (string, error) {

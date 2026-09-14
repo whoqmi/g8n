@@ -3,6 +3,7 @@ package typescript
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/reglyph/g8n/internal/generator/core"
 	"github.com/reglyph/g8n/internal/naming"
@@ -38,7 +39,13 @@ func Generate(s *parser.Schema) ([]byte, error) {
 }
 
 func (g *tsGen) build() ([]byte, error) {
-	if err := core.CheckFieldNameCollisions(g.schema, g.fieldName); err != nil {
+	// ponytail: no TypeScript syntax gate here, unlike the Go generator's format.Source;
+	// the checks below make invalid output impossible, not merely unlikely.
+	if err := core.CheckFieldNames(g.schema, g.fieldName); err != nil {
+		return nil, err
+	}
+
+	if err := g.checkRegexes(); err != nil {
 		return nil, err
 	}
 
@@ -87,6 +94,28 @@ func (g *tsGen) computeUses() error {
 	for _, f := range g.schema.Fields {
 		if core.Expandable(f) {
 			g.hasExpand = true
+		}
+	}
+
+	return nil
+}
+
+// jsIncompatible lists RE2 constructs that JavaScript RegExp rejects, or reads as
+// something else entirely. The generated module would throw or misbehave on import.
+var jsIncompatible = []struct{ token, what string }{
+	{`(?P<`, "RE2 named groups"},
+	{`\z`, "the \\z anchor"},
+	{`\A`, "the \\A anchor"},
+	{`[[:`, "POSIX character classes"},
+}
+
+// checkRegexes rejects @regex patterns that JavaScript cannot compile.
+func (g *tsGen) checkRegexes() error {
+	for _, f := range g.schema.Fields {
+		for _, c := range jsIncompatible {
+			if strings.Contains(f.Regex, c.token) {
+				return fmt.Errorf("variable %s: @regex=%q uses %s, which JavaScript RegExp does not support", f.Key, f.Regex, c.what)
+			}
 		}
 	}
 

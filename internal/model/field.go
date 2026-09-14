@@ -16,6 +16,9 @@ type Field struct {
 	Regex      string
 	Docs       []string
 	Line       int
+
+	// HasDecorators reports whether the declaration carried a @decorator.
+	HasDecorators bool
 }
 
 // HasRegex reports whether the field declares a @regex constraint.

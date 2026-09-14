@@ -132,22 +132,29 @@ func TestFieldName(t *testing.T) {
 	}
 }
 
-func TestCheckFieldNameCollisions(t *testing.T) {
+func TestCheckFieldNames(t *testing.T) {
 	fieldName := (&goGen{}).fieldName
 
-	if err := core.CheckFieldNameCollisions(&parser.Schema{Fields: []*parser.Field{
+	if err := core.CheckFieldNames(&parser.Schema{Fields: []*parser.Field{
 		{Key: "A", Line: 1},
 		{Key: "B", Line: 2},
 	}}, fieldName); err != nil {
 		t.Fatalf("no collision expected, got %v", err)
 	}
 
-	err := core.CheckFieldNameCollisions(&parser.Schema{Fields: []*parser.Field{
+	err := core.CheckFieldNames(&parser.Schema{Fields: []*parser.Field{
 		{Key: "DB_HOST", Line: 1},
 		{Key: "db_host", Line: 2},
 	}}, fieldName)
 	if err == nil || !strings.Contains(err.Error(), "collides") {
 		t.Fatalf("want collision error, got %v", err)
+	}
+
+	err = core.CheckFieldNames(&parser.Schema{Fields: []*parser.Field{
+		{Key: "_1", Line: 1},
+	}}, fieldName)
+	if err == nil || !strings.Contains(err.Error(), "not a valid identifier") {
+		t.Fatalf("want invalid identifier error, got %v", err)
 	}
 }
 

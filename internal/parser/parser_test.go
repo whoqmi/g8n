@@ -286,17 +286,28 @@ func TestParseConstraintDefaultValidation(t *testing.T) {
 }
 
 func TestParseConstraintOnNonStringType(t *testing.T) {
-	s, err := ParseString("c", "# @type=port(startsWith=1)\nP=\n")
-	if err != nil {
-		t.Fatal(err)
+	_, err := ParseString("c", "# @type=port(startsWith=1)\nP=\n")
+	if err == nil || !strings.Contains(err.Error(), "only supported for string-like types") {
+		t.Fatalf("want string-like error, got %v", err)
+	}
+}
+
+func TestParseValidationErrorCarriesLocation(t *testing.T) {
+	_, err := ParseString("app.env.schema", "A=1\n# @type=port\nB=99999\n")
+	if err == nil {
+		t.Fatal("expected a validation error")
 	}
 
-	if s.FieldByKey("P").StartsWith != "" {
-		t.Error("constraint must be ignored for non-string kinds")
+	want := "envschema app.env.schema:3: variable B"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
 	}
+}
 
-	if len(s.Warnings) == 0 || !strings.Contains(s.Warnings[0], "string-like") {
-		t.Errorf("want warning about unsupported kind, got %v", s.Warnings)
+func TestParseEnumDefaultMismatchMessage(t *testing.T) {
+	_, err := ParseString("app.env.schema", "# @type=enum(a,b)\nE=zz\n")
+	if err == nil || !strings.Contains(err.Error(), `default "zz" is not one of the allowed values [a b]`) {
+		t.Fatalf("want allowed-values error, got %v", err)
 	}
 }
 
@@ -338,6 +349,84 @@ func TestParseFilesMerge(t *testing.T) {
 
 	if len(s.Fields) != 3 {
 		t.Errorf("len(fields) = %d, want 3", len(s.Fields))
+	}
+}
+
+func TestParseFilesOverlayKeepsDeclaration(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		return path
+	}
+	base := write("base.env.schema", "# @package=env\n"+
+		"# Host of the database\n"+
+		"# @type=string @required\nDB_HOST=base\n\n"+
+		"# @type=port\nDB_PORT=1\n")
+	overlay := write(".env.local", "DB_HOST=local\nDB_PORT=5432\n")
+
+	s, err := ParseFiles(base, overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := s.FieldByKey("DB_HOST").Default; got != "local" {
+		t.Errorf("overlay must override the default, got %q", got)
+	}
+
+	host := s.FieldByKey("DB_HOST")
+	if !host.Required || host.Kind != spec.KindString {
+		t.Errorf("overlay must not drop @required/@type: %+v", host)
+	}
+
+	if len(host.Docs) != 1 || host.Docs[0] != "Host of the database" {
+		t.Errorf("overlay must not drop docs, got %v", host.Docs)
+	}
+
+	if got := s.FieldByKey("DB_PORT"); got.Kind != spec.KindPort {
+		t.Errorf("overlay must not downgrade @type=port, got kind %v", got.Kind)
+	}
+}
+
+func TestParseFilesOverlayRedeclarationWarns(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		return path
+	}
+	base := write("base.env.schema", "# @package=env\n# @type=port\nDB_PORT=1\n")
+	overlay := write(".env.local", "# @type=string\nDB_PORT=5432\n")
+
+	s, err := ParseFiles(base, overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := s.FieldByKey("DB_PORT").Kind; got != spec.KindString {
+		t.Errorf("redeclaration must win, got kind %v", got)
+	}
+
+	found := false
+
+	for _, w := range s.Warnings {
+		if strings.Contains(w, "redeclares decorators") {
+			found = true
+		}
+	}
+
+	if !found {
+		t.Errorf("want redeclaration warning, got %v", s.Warnings)
 	}
 }
 

@@ -113,22 +113,29 @@ func TestTSEnumNames(t *testing.T) {
 	}
 }
 
-func TestTSCheckFieldNameCollisions(t *testing.T) {
+func TestTSCheckFieldNames(t *testing.T) {
 	fieldName := (&tsGen{}).fieldName
 
-	if err := core.CheckFieldNameCollisions(&parser.Schema{Fields: []*parser.Field{
+	if err := core.CheckFieldNames(&parser.Schema{Fields: []*parser.Field{
 		{Key: "A", Line: 1},
 		{Key: "B", Line: 2},
 	}}, fieldName); err != nil {
 		t.Fatalf("no collision expected, got %v", err)
 	}
 
-	err := core.CheckFieldNameCollisions(&parser.Schema{Fields: []*parser.Field{
+	err := core.CheckFieldNames(&parser.Schema{Fields: []*parser.Field{
 		{Key: "DB_HOST", Line: 1},
 		{Key: "db_host", Line: 2},
 	}}, fieldName)
 	if err == nil || !strings.Contains(err.Error(), "collides") {
 		t.Fatalf("want collision error, got %v", err)
+	}
+
+	err = core.CheckFieldNames(&parser.Schema{Fields: []*parser.Field{
+		{Key: "_", Line: 1},
+	}}, fieldName)
+	if err == nil || !strings.Contains(err.Error(), "not a valid identifier") {
+		t.Fatalf("want invalid identifier error, got %v", err)
 	}
 }
 
@@ -159,6 +166,83 @@ func TestTSComputeUses(t *testing.T) {
 	if !g.hasExpand {
 		t.Error("hasExpand = false, want true")
 	}
+}
+
+func TestGenerateTSRejectsInvalidKey(t *testing.T) {
+	s, err := parser.ParseString("t.env.schema", "# @package=env\n_=x\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Generate(s); err == nil || !strings.Contains(err.Error(), "not a valid identifier") {
+		t.Fatalf("want invalid identifier error, got %v", err)
+	}
+}
+
+func TestGenerateTSRejectsJSIncompatibleRegex(t *testing.T) {
+	for _, pattern := range []string{`(?P<n>x)`, `\A^x`, `x\z`, `[[:alpha:]]`} {
+		t.Run(pattern, func(t *testing.T) {
+			s, err := parser.ParseString("t.env.schema", "# @package=env\n# @regex="+pattern+"\nK=\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := Generate(s); err == nil || !strings.Contains(err.Error(), "does not support") {
+				t.Fatalf("want JavaScript incompatibility error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestGenerateTSAcceptsJSCompatibleRegex(t *testing.T) {
+	s, err := parser.ParseString("t.env.schema", "# @package=env\n# @regex=(?<n>x)\nK=\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Generate(s); err != nil {
+		t.Fatalf("JS-compatible named group rejected: %v", err)
+	}
+}
+
+func TestJSDocEscape(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"plain", "plain"},
+		{"*/", `*\/`},
+		{"a*/b", `a*\/b`},
+		{`*\*/`, `*\*\/`},
+		{`*/*/`, `*\/*\/`},
+	} {
+		got := jsDocEscape(c.in)
+
+		if got != c.want {
+			t.Errorf("jsDocEscape(%q) = %q, want %q", c.in, got, c.want)
+		}
+
+		if strings.Contains(got, "*/") {
+			t.Errorf("jsDocEscape(%q) = %q still terminates the comment", c.in, got)
+		}
+	}
+}
+
+func TestGenerateTSEscapesDocComment(t *testing.T) {
+	s, err := parser.ParseString("t.env.schema", "# @package=env\n# */ } export const INJECTED = \"pwned\"; interface Z { /*\nK=x\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := Generate(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := `/** *\/ } export const INJECTED = "pwned"; interface Z { /* */`
+
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("doc terminator must be neutralized, got:\n%s", out)
+	}
+
+	tsCheck(t, out)
 }
 
 func TestGenerateTSGolden(t *testing.T) {

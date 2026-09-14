@@ -100,6 +100,21 @@ func TestRunVersion(t *testing.T) {
 	}
 }
 
+func TestVersionPrecedence(t *testing.T) {
+	if got := version(); got == "" {
+		t.Error("version() must never be empty")
+	}
+
+	old := ver
+	ver = "1.2.3"
+
+	defer func() { ver = old }()
+
+	if got := version(); got != "1.2.3" {
+		t.Errorf("version() = %q, want the ldflags value", got)
+	}
+}
+
 func TestRunHelpExitCodeZero(t *testing.T) {
 	code, _, _ := runWith(t, "-help")
 	if code != 0 {
@@ -268,6 +283,44 @@ func TestRunJSONSchemaDryRun(t *testing.T) {
 
 	if _, err := os.Stat(jsonPath); !os.IsNotExist(err) {
 		t.Errorf("-dry-run must not write %s", jsonPath)
+	}
+}
+
+func TestRunJSONSchemaIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	schema := writeFile(t, dir, "schema.env", goSchema)
+	jsonPath := filepath.Join(dir, "schema.json")
+
+	if _, _, stderr := runWith(t, "-schema", schema, "-json", jsonPath); !strings.Contains(stderr, "wrote") {
+		t.Fatalf("first run stderr = %q, want wrote", stderr)
+	}
+
+	if _, _, stderr := runWith(t, "-schema", schema, "-json", jsonPath); !strings.Contains(stderr, "up to date") {
+		t.Errorf("second run stderr = %q, want up to date", stderr)
+	}
+
+	if _, _, stderr := runWith(t, "-schema", schema, "-json", jsonPath, "-force"); !strings.Contains(stderr, "refreshed") {
+		t.Errorf("-force run stderr = %q, want refreshed", stderr)
+	}
+}
+
+func TestRunJSONSchemaTitleUsesBasename(t *testing.T) {
+	dir := t.TempDir()
+	schema := writeFile(t, dir, "schema.env", goSchema)
+	jsonPath := filepath.Join(dir, "schema.json")
+
+	if code, _, stderr := runWith(t, "-schema", schema, "-json", jsonPath); code != 0 {
+		t.Fatalf("exit code = %d; stderr: %s", code, stderr)
+	}
+
+	src := readFile(t, jsonPath)
+
+	if !strings.Contains(src, `"title": "schema.env"`) {
+		t.Errorf("title must be the schema basename, got:\n%s", src)
+	}
+
+	if strings.Contains(src, dir) {
+		t.Errorf("output must not leak the local path %q:\n%s", dir, src)
 	}
 }
 

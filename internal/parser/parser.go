@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -37,35 +38,68 @@ func ParseFiles(base string, overlays ...string) (*Schema, error) {
 			return nil, err
 		}
 
-		Merge(s, o)
 		s.Warnings = append(s.Warnings, o.Warnings...)
+		s.Warnings = append(s.Warnings, redeclarationWarnings(overlay, s, o)...)
 
 		if o.Package != "" || o.OutPath != "" {
 			s.Warnings = append(s.Warnings, fmt.Sprintf("envschema %s: @package/@out are ignored in overlay files; configure them in the base schema instead", overlay))
 		}
+
+		Merge(s, o)
 	}
 
 	return s, nil
 }
 
-// Merge applies the fields of src on top of dst, replacing matching keys.
+// redeclarationWarnings reports overlay fields that carry decorators and therefore
+// replace the base declaration instead of only overriding its default.
+func redeclarationWarnings(overlay string, base, o *Schema) []string {
+	var out []string
+
+	for _, f := range o.Fields {
+		if !f.HasDecorators {
+			continue
+		}
+
+		if prev := base.FieldByKey(f.Key); prev != nil {
+			out = append(out, fmt.Sprintf("envschema %s: variable %q redeclares decorators and replaces the declaration on line %d of the base schema", overlay, f.Key, prev.Line))
+		}
+	}
+
+	return out
+}
+
+// Merge applies the fields of src on top of dst. A plain value line only overrides
+// the default of a matching field; a redeclaration with decorators replaces it whole.
 func Merge(dst, src *Schema) {
 	for _, f := range src.Fields {
-		replaced := false
+		merged := false
 
 		for i, exist := range dst.Fields {
 			if exist.Key == f.Key {
-				dst.Fields[i] = f
-				replaced = true
+				mergeField(dst.Fields[i], f)
+
+				merged = true
 
 				break
 			}
 		}
 
-		if !replaced {
+		if !merged {
 			dst.Fields = append(dst.Fields, f)
 		}
 	}
+}
+
+func mergeField(dst, src *Field) {
+	if src.HasDecorators {
+		*dst = *src
+
+		return
+	}
+
+	dst.Default = src.Default
+	dst.HasDefault = src.HasDefault
 }
 
 // ParseFile parses the schema file at the given path.
@@ -95,13 +129,13 @@ func ParseString(source, src string) (*Schema, error) {
 		s.Warnings = append(s.Warnings, fmt.Sprintf("envschema%s:%d: %s", location, currentLine, fmt.Sprintf(msg, args...)))
 	}
 
-	appendError := func(lineNo int, msg string, args ...any) error {
+	appendError := func(lineNo int, err error) error {
 		location := ""
 		if source != "" {
 			location = " " + source
 		}
 
-		return fmt.Errorf("envschema%s:%d: %s", location, lineNo, fmt.Sprintf(msg, args...))
+		return fmt.Errorf("envschema%s:%d: %w", location, lineNo, err)
 	}
 
 	scanner := bufio.NewScanner(strings.NewReader(src))
@@ -154,10 +188,10 @@ func ParseString(source, src string) (*Schema, error) {
 	return s, nil
 }
 
-func parseFieldLine(s *Schema, pending []string, line string, lineNo int, warn warnf, fail func(int, string, ...any) error) error {
+func parseFieldLine(s *Schema, pending []string, line string, lineNo int, warn warnf, fail failf) error {
 	m := varKeyRx.FindStringSubmatch(line)
 	if m == nil {
-		return fail(lineNo, "expected KEY=VALUE")
+		return fail(lineNo, errors.New("expected KEY=VALUE"))
 	}
 
 	k, v := m[1], m[2]
@@ -167,10 +201,12 @@ func parseFieldLine(s *Schema, pending []string, line string, lineNo int, warn w
 		f.HasDefault = true
 	}
 
-	applyCommentBlock(s, pending, f, warn)
+	if err := applyCommentBlock(s, pending, f, warn); err != nil {
+		return fail(lineNo, err)
+	}
 
 	if prev := s.FieldByKey(k); prev != nil {
-		warn("var %q is already present on :%d", k, prev.Line)
+		warn("var %q is already present on line %d", k, prev.Line)
 		return nil
 	}
 
@@ -182,11 +218,11 @@ func parseFieldLine(s *Schema, pending []string, line string, lineNo int, warn w
 	}
 
 	if err := validateDefault(f); err != nil {
-		return err
+		return fail(lineNo, err)
 	}
 
 	if err := validateConstraints(f); err != nil {
-		return err
+		return fail(lineNo, err)
 	}
 
 	s.Fields = append(s.Fields, f)

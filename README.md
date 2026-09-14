@@ -34,40 +34,47 @@ go install github.com/reglyph/g8n/cmd/g8n@latest
 
 ### 1. Schema file
 
-`example.env.schema` – a full set of decorators:
+[example.env.schema](example.env.schema) – a full set of decorators:
 
 ```envschema
 # @package=config
-# @out(path=internal/config/env.go)
+# @out(path=env.go)
 
-# Database host
-# @type=string @required
-DB_HOST=localhost
-
-# @type=port
-# @default=5432
-DB_PORT=
+# Public base URL the service is reachable at
+# @type=url @required
+PUBLIC_URL=
 
 # @type=enum(dev,staging,prod)
-APP_ENV=dev
+# @default=dev
+APP_ENV=
 
-# Provider API access key
-# @required @sensitive
-API_KEY=
-
-# @type=bool
-DEBUG=false
-
-# @type=url
-# @docs=Base URL of the external API
-API_BASE_URL=https://api.example.com
+# TCP port the HTTP server binds to
+# @type=port
+# @default=8080
+HTTP_PORT=
 
 # @type=int64
-REQUEST_TIMEOUT_MS=5000
+# @default=1048576
+MAX_UPLOAD_BYTES=
 
-# Log level 
+# @type=float64
+# @default=0.25
+SHUTDOWN_GRACE_RATIO=
+
+# @type=bool
+# @default=false
+DEBUG=
+
+# @type=email
+SUPPORT_EMAIL=
+
+# Connection string for the primary database
+# @required @sensitive
+DATABASE_URL=
+
 # @type=string
-LOG_LEVEL=
+# @default=${PUBLIC_URL}/docs
+DOCS_URL=
 ```
 
 ![decorators.png](assets/decorators.png)
@@ -83,6 +90,40 @@ g8n
 ```
 
 ![usage.png](assets/usage.png)
+
+### 2.1. Overlays
+
+Alongside the schema, `g8n` reads `.env.local` from the schema's directory, plus `.env.<env>` when
+`-env <env>` is passed. Overlays are merged on top of the base schema, in that order.
+
+```bash
+g8n -schema example.env.schema -env prod -out internal/config/env.go
+```
+
+An overlay line without decorators **only overrides the default value**. Everything the base schema
+declares — `@type`, `@required`, `@sensitive`, constraints, docs — is kept, so a developer's
+git-ignored `.env.local` cannot silently change the generated contract:
+
+```envschema
+# .env.schema
+# @type=port @required
+DB_PORT=5432
+
+# .env.local — keeps @type=port and @required
+DB_PORT=6543
+```
+
+An overlay entry that *does* carry decorators is a redeclaration: it replaces the base declaration
+whole and is reported as a warning, because it changes the generated code, not just a value:
+
+```envschema
+# .env.local — replaces the declaration, warned about
+# @type=string
+DB_PORT=6543
+```
+
+New keys in an overlay are appended to the schema; missing overlay files are skipped silently.
+
 ![overlays.png](assets/overlays.png)
 
 ### 3. Usage in application code
@@ -100,11 +141,11 @@ import (
 func main() {
   cfg, err := config.Load()
   if err != nil {
-    // Error includes the variable name and schema line 
+    // Error names the offending variable
     log.Fatalf("invalid environment: %v", err)
   }
 
-  fmt.Println("host: ", cfg.DbHost)
+  fmt.Println("port: ", *cfg.HttpPort)
 }
 ```
 

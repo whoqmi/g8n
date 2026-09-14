@@ -65,7 +65,9 @@ func TestApplyCommentBlockRootDecorator(t *testing.T) {
 	s := &Schema{}
 	f := &Field{Key: "K"}
 
-	applyCommentBlock(s, []string{"@package=pkg"}, f, func(string, ...any) {})
+	if err := applyCommentBlock(s, []string{"@package=pkg"}, f, func(string, ...any) {}); err != nil {
+		t.Fatalf("applyCommentBlock: %v", err)
+	}
 
 	if s.Package != "pkg" {
 		t.Errorf("Package = %q, want pkg", s.Package)
@@ -73,6 +75,10 @@ func TestApplyCommentBlockRootDecorator(t *testing.T) {
 
 	if len(f.Docs) != 0 {
 		t.Errorf("root decorator must not become docs, got %v", f.Docs)
+	}
+
+	if f.HasDecorators {
+		t.Error("HasDecorators must be false for root decorators only")
 	}
 }
 
@@ -179,32 +185,20 @@ func TestParseStandaloneDefault(t *testing.T) {
 }
 
 func TestParseTypeUnclosedParen(t *testing.T) {
-	s, err := ParseString("", "# @type=url(abc\nK=http://x.dev\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(s.Warnings) == 0 || !strings.Contains(s.Warnings[0], "expected closing ')'") {
-		t.Errorf("want closing paren warning, got %v", s.Warnings)
-	}
-
-	if s.FieldByKey("K").Kind != spec.KindString {
-		t.Errorf("kind must fall back to string")
+	_, err := ParseString("", "# @type=url(abc\nK=http://x.dev\n")
+	if err == nil || !strings.Contains(err.Error(), "missing the closing ')'") {
+		t.Fatalf("want closing paren error, got %v", err)
 	}
 }
 
-func TestParseUnknownTypeFallsBack(t *testing.T) {
+func TestParseUnknownTypeRejected(t *testing.T) {
 	s, err := ParseString("", "# @type=bigint\nK=\n")
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), `unknown @type="bigint"`) {
+		t.Fatalf("want unknown @type error, got %v", err)
 	}
 
-	if s.FieldByKey("K").Kind != spec.KindString {
-		t.Errorf("kind must fall back to string")
-	}
-
-	if len(s.Warnings) == 0 || !strings.Contains(s.Warnings[0], "unknown @type") {
-		t.Errorf("want unknown @type warning, got %v", s.Warnings)
+	if s != nil {
+		t.Error("schema must be nil on a parse error")
 	}
 }
 
@@ -220,13 +214,9 @@ func TestParseEnumNoValues(t *testing.T) {
 }
 
 func TestParseTypeOptionWithoutEquals(t *testing.T) {
-	s, err := ParseString("", "# @type=string(foo)\nK=\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(s.Warnings) == 0 || !strings.Contains(s.Warnings[0], "ignoring unsupported @type option") {
-		t.Errorf("want unsupported option warning, got %v", s.Warnings)
+	_, err := ParseString("", "# @type=string(foo)\nK=\n")
+	if err == nil || !strings.Contains(err.Error(), `unsupported @type option "foo"`) {
+		t.Fatalf("want unsupported option error, got %v", err)
 	}
 }
 
@@ -253,35 +243,37 @@ func TestParseRegexEmptyValue(t *testing.T) {
 }
 
 func TestParseRegexOnNonStringKind(t *testing.T) {
-	s, err := ParseString("", "# @type=port(regex=^1)\nP=\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(s.Warnings) == 0 || !strings.Contains(s.Warnings[0], "string-like") {
-		t.Errorf("want string-like warning, got %v", s.Warnings)
+	_, err := ParseString("", "# @type=port(regex=^1)\nP=\n")
+	if err == nil || !strings.Contains(err.Error(), "only supported for string-like types") {
+		t.Fatalf("want string-like error, got %v", err)
 	}
 }
 
 func TestParseUnknownTypeOption(t *testing.T) {
-	s, err := ParseString("", "# @type=string(foo=bar)\nK=\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(s.Warnings) == 0 || !strings.Contains(s.Warnings[0], "unknown @type option") {
-		t.Errorf("want unknown option warning, got %v", s.Warnings)
+	_, err := ParseString("", "# @type=string(foo=bar)\nK=\n")
+	if err == nil || !strings.Contains(err.Error(), `unknown @type option "foo"`) {
+		t.Fatalf("want unknown option error, got %v", err)
 	}
 }
 
 func TestParseStartsWithOnNonStringKindStandalone(t *testing.T) {
-	s, err := ParseString("", "# @type=int\n# @startsWith=sk-\nK=\n")
-	if err != nil {
-		t.Fatal(err)
+	_, err := ParseString("", "# @type=int\n# @startsWith=sk-\nK=\n")
+	if err == nil || !strings.Contains(err.Error(), "only supported for string-like types") {
+		t.Fatalf("want string-like error, got %v", err)
 	}
+}
 
-	if len(s.Warnings) == 0 || !strings.Contains(s.Warnings[0], "string-like") {
-		t.Errorf("want string-like warning, got %v", s.Warnings)
+func TestParseConstraintBeforeTypeRejected(t *testing.T) {
+	_, err := ParseString("", "# @startsWith=5\n# @type=int\nK=512\n")
+	if err == nil || !strings.Contains(err.Error(), "only supported for string-like types") {
+		t.Fatalf("decorator order must not decide whether the combination is legal, got %v", err)
+	}
+}
+
+func TestParseGreedyDecoratorSwallowingRejected(t *testing.T) {
+	_, err := ParseString("", "# @regex=^[a-z]+ @sensitive\nK=\n")
+	if err == nil || !strings.Contains(err.Error(), "put each decorator on its own line") {
+		t.Fatalf("want ambiguous decorator error, got %v", err)
 	}
 }
 

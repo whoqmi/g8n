@@ -23,14 +23,14 @@ func (g *tsGen) writeInterface(p *printer.Printer) {
 
 	for _, f := range g.schema.Fields {
 		if f.Sensitive {
-			p.Linef("/** %s (sensitive) */", f.Key)
+			p.Linef("/** %s (sensitive) */", jsDocEscape(f.Key))
 		} else {
-			p.Linef("/** %s */", f.Key)
+			p.Linef("/** %s */", jsDocEscape(f.Key))
 		}
 
 		for _, doc := range f.Docs {
 			if doc != "" {
-				p.Linef("/** %s */", doc)
+				p.Linef("/** %s */", jsDocEscape(doc))
 			}
 		}
 
@@ -180,4 +180,11 @@ func (g *tsGen) enumValuesName(f *parser.Field) string {
 // enumTypeName returns the union type name for an enum field.
 func (g *tsGen) enumTypeName(f *parser.Field) string {
 	return naming.UpperFirst(g.fieldName(f.Key))
+}
+
+// jsDocEscape keeps a doc line from closing the JSDoc block and injecting code at
+// module scope. A backslash does not escape anything inside a JS comment, so the
+// asterisk and the slash have to be separated instead.
+func jsDocEscape(s string) string {
+	return strings.ReplaceAll(s, "*/", `*\/`)
 }

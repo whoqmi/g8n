@@ -13,7 +13,7 @@ func validateDefault(f *Field) error {
 		return nil
 	}
 
-	ctx := fmt.Sprintf("line %d: variable %s", f.Line, f.Key)
+	ctx := fmt.Sprintf("variable %s", f.Key)
 
 	if strings.Contains(f.Default, "${") {
 		if f.Kind.IsStringLike() {
@@ -25,7 +25,7 @@ func validateDefault(f *Field) error {
 
 	if f.Kind == spec.KindEnum {
 		if f.Default != "" && !slices.Contains(f.Enum, f.Default) {
-			return fmt.Errorf("%s: default %q does not contain an enum reference", ctx, f.Default)
+			return fmt.Errorf("%s: default %q is not one of the allowed values %v", ctx, f.Default, f.Enum)
 		}
 
 		return nil
@@ -39,6 +39,10 @@ func validateDefault(f *Field) error {
 }
 
 func validateConstraints(f *Field) error {
+	if err := validateConstraintKinds(f); err != nil {
+		return err
+	}
+
 	for _, c := range BuildConstraints(f) {
 		if err := c.Validate(f); err != nil {
 			return fmt.Errorf("%s: %w", c.Name(), err)
@@ -53,6 +57,20 @@ func validateConstraints(f *Field) error {
 		if err := c.ValidateDefault(f); err != nil {
 			return fmt.Errorf("%s: %w", c.Name(), err)
 		}
+	}
+
+	return nil
+}
+
+// validateConstraintKinds rejects constraints on kinds that cannot carry them,
+// independently of the order the decorators were declared in.
+func validateConstraintKinds(f *Field) error {
+	if f.StartsWith == "" && !f.HasRegex() {
+		return nil
+	}
+
+	if !f.Kind.IsConstrainable() {
+		return fmt.Errorf("variable %s: @startsWith and @regex are only supported for string-like types, not %s", f.Key, f.Kind)
 	}
 
 	return nil

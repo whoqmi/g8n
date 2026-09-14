@@ -44,7 +44,7 @@ func Generate(s *parser.Schema) ([]byte, error) {
 }
 
 func (g *goGen) build() ([]byte, error) {
-	if err := core.CheckFieldNameCollisions(g.schema, g.fieldName); err != nil {
+	if err := core.CheckFieldNames(g.schema, g.fieldName); err != nil {
 		return nil, err
 	}
 

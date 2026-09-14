@@ -3,6 +3,7 @@ package jsonschema
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 
 	"github.com/reglyph/g8n/internal/parser"
 	"github.com/reglyph/g8n/internal/spec"
@@ -33,9 +34,13 @@ type Schema struct {
 func Generate(s *parser.Schema) ([]byte, error) {
 	doc := &Schema{
 		Schema:     "http://json-schema.org/draft-07/schema#",
-		Title:      s.SourcePath,
 		Type:       "object",
 		Properties: map[string]*Field{},
+	}
+
+	// The basename keeps the committed document reproducible across machines.
+	if s.SourcePath != "" {
+		doc.Title = filepath.Base(s.SourcePath)
 	}
 
 	for _, f := range s.Fields {

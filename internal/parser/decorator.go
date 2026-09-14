@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/reglyph/g8n/internal/parser/constraints"
@@ -17,8 +18,7 @@ type decorator struct {
 	option      bool // name=value inside @type=(...)
 	singleToken bool // standalone form requires exactly one token
 
-	apply    func(f *Field, val string, warn warnf) // standalone and token forms
-	applyOpt func(f *Field, val string, warn warnf) // @type option form; falls back to apply
+	apply func(f *Field, val string, warn warnf) error
 
 	// isConstraint marks decorators whose checks are driven by constraints.Order.
 	isConstraint bool
@@ -30,33 +30,33 @@ var decorators []*decorator
 
 func init() {
 	decorators = []*decorator{
-		{name: "docs", standalone: true, token: true, apply: func(f *Field, val string, warn warnf) {
+		{name: "docs", standalone: true, token: true, apply: func(f *Field, val string, warn warnf) error {
 			if val != "" {
 				f.Docs = append(f.Docs, val)
 			}
+
+			return nil
 		}},
-		{name: "default", standalone: true, token: true, apply: func(f *Field, val string, warn warnf) {
+		{name: "default", standalone: true, token: true, apply: func(f *Field, val string, warn warnf) error {
 			if val != "" {
 				f.Default = val
 				f.HasDefault = true
 			}
+
+			return nil
 		}},
-		{name: "startsWith", standalone: true, option: true, isConstraint: true,
-			apply:    func(f *Field, val string, warn warnf) { applyStringConstraint(f, "@startsWith", val, warn) },
-			applyOpt: func(f *Field, val string, warn warnf) { applyStringConstraint(f, "startsWith", val, warn) },
-		},
-		{name: "regex", standalone: true, option: true, isConstraint: true,
-			apply:    func(f *Field, val string, warn warnf) { applyStringConstraint(f, "@regex", val, warn) },
-			applyOpt: func(f *Field, val string, warn warnf) { applyStringConstraint(f, "regex", val, warn) },
-		},
-		{name: "type", standalone: true, singleToken: true, token: true,
-			apply: func(f *Field, val string, warn warnf) { applyType(f, val, warn) },
-		},
-		{name: "required", token: true, apply: func(f *Field, val string, warn warnf) {
+		{name: "startsWith", standalone: true, option: true, isConstraint: true, apply: applyStartsWith},
+		{name: "regex", standalone: true, option: true, isConstraint: true, apply: applyRegex},
+		{name: "type", standalone: true, singleToken: true, token: true, apply: applyType},
+		{name: "required", token: true, apply: func(f *Field, val string, warn warnf) error {
 			f.Required = true
+
+			return nil
 		}},
-		{name: "sensitive", token: true, apply: func(f *Field, val string, warn warnf) {
+		{name: "sensitive", token: true, apply: func(f *Field, val string, warn warnf) error {
 			f.Sensitive = true
+
+			return nil
 		}},
 	}
 }
@@ -85,6 +85,9 @@ func lookupDecorator(name string) *decorator {
 }
 
 type warnf func(message string, args ...any)
+
+// failf builds a parse error located at the given line.
+type failf func(lineNo int, err error) error
 
 func isComment(line string) bool {
 	return strings.HasPrefix(line, "#")
@@ -141,17 +144,24 @@ func decoratorName(token string) string {
 	}
 }
 
-func applyCommentBlock(s *Schema, pending []string, f *Field, warn warnf) {
+func applyCommentBlock(s *Schema, pending []string, f *Field, warn warnf) error {
 	for _, body := range pending {
 		switch {
 		case isRootDecorator(body):
 			parseRootDecorators(s, body, warn)
 		case isDecorator(body):
-			parseFieldDecorators(f, body, warn)
+			f.HasDecorators = true
+
+			if err := parseFieldDecorators(f, body, warn); err != nil {
+				return err
+			}
+
 		default:
 			f.Docs = append(f.Docs, body)
 		}
 	}
+
+	return nil
 }
 
 func parseRootDecorators(s *Schema, body string, warn warnf) {
@@ -197,9 +207,14 @@ func parseOut(s *Schema, tok string, warn warnf) {
 	}
 }
 
-func parseFieldDecorators(f *Field, body string, warn warnf) {
-	if parseSingleDecorator(f, body, warn) {
-		return
+func parseFieldDecorators(f *Field, body string, warn warnf) error {
+	consumed, err := parseSingleDecorator(f, body, warn)
+	if err != nil {
+		return err
+	}
+
+	if consumed {
+		return nil
 	}
 
 	for _, tok := range splitDecoratorTokens(body) {
@@ -219,13 +234,17 @@ func parseFieldDecorators(f *Field, body string, warn warnf) {
 			continue
 		}
 
-		d.apply(f, arg, warn)
+		if err := d.apply(f, arg, warn); err != nil {
+			return err
+		}
 	}
+
+	return nil
 }
 
 // parseSingleDecorator handles decorators that take the whole line as their
 // argument. It reports whether the body was fully consumed.
-func parseSingleDecorator(f *Field, body string, warn warnf) bool {
+func parseSingleDecorator(f *Field, body string, warn warnf) (bool, error) {
 	for _, d := range decorators {
 		if !d.standalone {
 			continue
@@ -242,12 +261,35 @@ func parseSingleDecorator(f *Field, body string, warn warnf) bool {
 		}
 
 		val := strings.TrimSpace(strings.TrimPrefix(body, prefix))
-		d.apply(f, val, warn)
 
-		return true
+		if name := trailingDecorator(val); name != "" {
+			return false, fmt.Errorf("@%s=%q would swallow the %s decorator that follows it; put each decorator on its own line", d.name, val, name)
+		}
+
+		return true, d.apply(f, val, warn)
 	}
 
-	return false
+	return false, nil
+}
+
+// trailingDecorator returns the name of a known decorator appearing after the
+// first token, which the greedy standalone form would otherwise consume.
+func trailingDecorator(val string) string {
+	tokens := splitDecoratorTokens(val)
+
+	for i, tok := range tokens {
+		if i == 0 || !strings.HasPrefix(tok, "@") {
+			continue
+		}
+
+		name := decoratorName(tok)
+
+		if lookupDecorator(strings.TrimPrefix(name, "@")) != nil || name == "@package" || name == "@out" {
+			return name
+		}
+	}
+
+	return ""
 }
 
 // splitParenAware splits body on runes for which split reports true, ignoring
@@ -299,13 +341,12 @@ func splitParams(s string) []string {
 	return splitParenAware(s, func(r rune) bool { return r == ',' })
 }
 
-func applyType(f *Field, arg string, warn warnf) {
+func applyType(f *Field, arg string, warn warnf) error {
 	name, opts := arg, ""
 
 	if i := strings.IndexByte(arg, '('); i >= 0 {
 		if !strings.HasSuffix(arg, ")") {
-			warn("@type=%q, expected closing ')'", arg)
-			return
+			return fmt.Errorf("@type=%q is missing the closing ')'", arg)
 		}
 
 		name, opts = arg[:i], arg[i+1:len(arg)-1]
@@ -314,7 +355,7 @@ func applyType(f *Field, arg string, warn warnf) {
 	kind, known := spec.ParseKind(name)
 
 	if !known {
-		warn("unknown @type=%q, falling back to string", name)
+		return fmt.Errorf("unknown @type=%q", name)
 	}
 
 	if f.Kind != spec.KindString {
@@ -336,21 +377,22 @@ func applyType(f *Field, arg string, warn warnf) {
 			warn("@type=enum(...) requires a comma-separated list of values")
 		}
 
-		return
+		return nil
 	}
 
 	if opts != "" {
-		applyTypeOptions(f, opts, warn)
+		return applyTypeOptions(f, opts, warn)
 	}
+
+	return nil
 }
 
-func applyTypeOptions(f *Field, options string, warn warnf) {
+func applyTypeOptions(f *Field, options string, warn warnf) error {
 	for _, opt := range splitParams(options) {
 		kv := strings.SplitN(strings.TrimSpace(opt), "=", 2)
 
 		if len(kv) != 2 {
-			warn("ignoring unsupported @type option %q", strings.TrimSpace(opt))
-			continue
+			return fmt.Errorf("unsupported @type option %q, expected name=value", strings.TrimSpace(opt))
 		}
 
 		k, v := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
@@ -358,29 +400,29 @@ func applyTypeOptions(f *Field, options string, warn warnf) {
 		d := lookupDecorator(k)
 
 		if d == nil || !d.option {
-			warn("unknown @type option %q", k)
-			continue
+			return fmt.Errorf("unknown @type option %q", k)
 		}
 
-		apply := d.apply
-
-		if d.applyOpt != nil {
-			apply = d.applyOpt
+		if err := d.apply(f, v, warn); err != nil {
+			return err
 		}
-
-		apply(f, v, warn)
 	}
+
+	return nil
 }
 
-func applyStringConstraint(f *Field, decorator, val string, warn warnf) {
-	if !f.Kind.IsConstrainable() {
-		warn("%s is only supported for string-like types, ignoring for %q", decorator, f.Kind)
-		return
-	}
+func applyStartsWith(f *Field, val string, warn warnf) error {
+	return applyStringConstraint(f, "@startsWith", val, warn)
+}
 
+func applyRegex(f *Field, val string, warn warnf) error {
+	return applyStringConstraint(f, "@regex", val, warn)
+}
+
+func applyStringConstraint(f *Field, decorator, val string, warn warnf) error {
 	if val == "" {
 		warn("%s requires a non-empty value", decorator)
-		return
+		return nil
 	}
 
 	switch strings.TrimPrefix(decorator, "@") {
@@ -389,4 +431,6 @@ func applyStringConstraint(f *Field, decorator, val string, warn warnf) {
 	case "regex":
 		f.Regex = val
 	}
+
+	return nil
 }
