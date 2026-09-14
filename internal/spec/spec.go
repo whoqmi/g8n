@@ -2,8 +2,8 @@ package spec
 
 import (
 	"fmt"
-	"math"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -13,6 +13,50 @@ const (
 	PortMin = 1
 	PortMax = 65535
 )
+
+// FloatPattern matches a decimal number. Go's strconv also accepts Go source
+// literals (1_000.5, 0x1p2) and the non-finite spellings, none of which belong
+// in an environment variable; the generated loaders apply this same pattern.
+const FloatPattern = `^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`
+
+// FloatRx is the compiled FloatPattern.
+var FloatRx = regexp.MustCompile(FloatPattern)
+
+// hostSchemes lists the URL schemes that must carry a host, mirroring what the
+// WHATWG URL parser treats as special.
+var hostSchemes = map[string]bool{"http": true, "https": true, "ws": true, "wss": true, "ftp": true}
+
+// ValidURL reports whether s is an absolute URL with a valid host, port and escapes.
+func ValidURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+
+	if !u.IsAbs() {
+		return false
+	}
+
+	// url.Parse leaves the opaque part unvalidated, so mailto:a% would slip through.
+	if u.Opaque != "" {
+		if _, err := url.PathUnescape(u.Opaque); err != nil {
+			return false
+		}
+	}
+
+	if hostSchemes[strings.ToLower(u.Scheme)] && u.Hostname() == "" {
+		return false
+	}
+
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n > PortMax {
+			return false
+		}
+	}
+
+	return true
+}
 
 // int64BitSize is the bit size used when parsing int64 literals.
 const int64BitSize = 64
@@ -214,21 +258,21 @@ func parseBoolLiteral(s string) (bool, error) {
 }
 
 func parseFloatLiteral(s string) (float64, error) {
-	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return 0, fmt.Errorf("invalid default %q for type float64: %w", s, err)
+	if !FloatRx.MatchString(s) {
+		return 0, fmt.Errorf("invalid default %q for type float64: value is not a decimal number", s)
 	}
 
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, fmt.Errorf("invalid default %q for type float64: NaN and Infinity are not allowed", s)
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid default %q for type float64: value is out of range", s)
 	}
 
 	return v, nil
 }
 
 func parseURLLiteral(s string) (string, error) {
-	if _, err := url.ParseRequestURI(s); err != nil {
-		return "", fmt.Errorf("invalid default %q for type url: %w", s, err)
+	if !ValidURL(s) {
+		return "", fmt.Errorf("invalid default %q for type url: value is not an absolute URL", s)
 	}
 
 	return s, nil

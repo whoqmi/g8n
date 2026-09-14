@@ -26,6 +26,8 @@ type goGen struct {
 	uses      map[string]bool
 	hasEnum   bool
 	hasExpand bool
+	hasFloat  bool
+	hasURL    bool
 }
 
 func (g *goGen) fieldName(key string) string {
@@ -67,6 +69,8 @@ func (g *goGen) build() ([]byte, error) {
 
 	g.writeEnumHelper(&p)
 	g.writeExpandHelper(&p)
+	g.writeFloatRx(&p)
+	g.writeURLHelper(&p)
 	g.writeRegexVars(&p)
 
 	formatted, err := format.Source(p.Bytes())
@@ -77,21 +81,36 @@ func (g *goGen) build() ([]byte, error) {
 	return formatted, nil
 }
 
+// kindImports lists the imports each kind's load path needs; the map is also the
+// set of kinds a Go loader can render.
+var kindImports = map[spec.Kind][]string{
+	spec.KindString:  {},
+	spec.KindEmail:   {},
+	spec.KindEnum:    {},
+	spec.KindInt:     {"strconv"},
+	spec.KindInt64:   {"strconv"},
+	spec.KindBool:    {"strconv"},
+	spec.KindPort:    {"strconv"},
+	spec.KindFloat64: {"strconv", "regexp"},
+	spec.KindURL:     {"net/url", "strconv"},
+}
+
 func (g *goGen) computeUses() error {
 	g.uses = map[string]bool{"os": true, "strings": true}
 
 	for _, f := range g.schema.Fields {
-		switch f.Kind {
-		case spec.KindInt, spec.KindInt64, spec.KindBool, spec.KindFloat64, spec.KindPort:
-			g.uses["strconv"] = true
-		case spec.KindURL:
-			g.uses["net/url"] = true
-		case spec.KindEnum:
-			g.hasEnum = true
-		case spec.KindString, spec.KindEmail:
-		default:
+		imports, ok := kindImports[f.Kind]
+		if !ok {
 			return fmt.Errorf("unknown kind %s for variable %s", f.Kind, f.Key)
 		}
+
+		for _, imp := range imports {
+			g.uses[imp] = true
+		}
+
+		g.hasFloat = g.hasFloat || f.Kind == spec.KindFloat64
+		g.hasURL = g.hasURL || f.Kind == spec.KindURL
+		g.hasEnum = g.hasEnum || f.Kind == spec.KindEnum
 
 		if f.Required && (!f.HasDefault || f.Sensitive) {
 			g.uses["fmt"] = true

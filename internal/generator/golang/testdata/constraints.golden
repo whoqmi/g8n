@@ -96,9 +96,12 @@ func loadFromMap(m map[string]string) (Env, error) {
 	}
 	{
 		if v, ok := m["RATIO"]; ok && v != "" {
+			if !floatValueRx.MatchString(v) {
+				return e, fmt.Errorf("env: RATIO: value %q is not a float64", v)
+			}
 			fv, convErr := strconv.ParseFloat(v, 64)
 			if convErr != nil {
-				return e, fmt.Errorf("env: RATIO: value %q is not a float64: %w", v, convErr)
+				return e, fmt.Errorf("env: RATIO: value %q is out of range for float64", v)
 			}
 			e.Ratio = &fv
 		}
@@ -120,5 +123,7 @@ func expandVars(s string, m map[string]string) string {
 		return ref
 	})
 }
+
+var floatValueRx = regexp.MustCompile("^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$")
 
 var tokenRe = regexp.MustCompile("^[a-f0-9]{32}$")

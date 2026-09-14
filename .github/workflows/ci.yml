@@ -60,4 +60,4 @@ jobs:
         run: go run ./cmd/g8n -lang ts -schema cmd/g8n/testdata/smoke.env.schema -out /tmp/ts-smoke/env.ts
 
       - name: Type-check with tsc
-        run: npx -y -p typescript tsc --strict --noEmit /tmp/ts-smoke/env.ts
+        run: npx -y -p typescript tsc --strict --noEmit --target es2020 /tmp/ts-smoke/env.ts

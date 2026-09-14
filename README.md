@@ -183,6 +183,29 @@ Static checks during generation:
 - Numeric and boolean defaults are canonicalised to valid Go literals (`08` → `8`, `TRUE` → `true`).
 - Two variables that map to the same Go field name (`DB_HOST` and `db_host` → `DbHost`) cause a generation error.
 
+## Runtime semantics
+
+An environment variable is text, so the generated loaders accept exactly the spellings below. Both languages apply the
+same rules; a schema-time default is checked against them too, so a value that loads from the environment is also a
+value you can write as a default.
+
+| Type                             | Accepted                                                                                                                                                                             | Rejected                                                                                                                       |
+|----------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------|
+| `string`, `enum`, `url`, `email` | any text, see the constraints below                                                                                                                                                  | —                                                                                                                              |
+| `int`, `int64`                   | optional `+`/`-` and decimal digits (`1`, `-7`, `+0`)                                                                                                                                | underscores (`1_000`), hex (`0x10`), anything fractional                                                                       |
+| `float64`                        | a decimal number with an optional exponent (`1`, `-0.5`, `.5`, `1e3`)                                                                                                                | Go source literals (`1_000.5`, `0x1p2`), the non-finite spellings (`NaN`, `Inf`, `-Infinity`), anything out of range (`1e400`) |
+| `bool`                           | `1`, `0`, `t`, `T`, `true`, `TRUE`, `True`, `f`, `F`, `false`, `FALSE`, `False`                                                                                                      | `yes`, `no`, `on`, `off`, `2`                                                                                                  |
+| `port`                           | an integer from `1` to `65535`                                                                                                                                                       | `0`, `65536`, `-1`                                                                                                             |
+| `url`                            | an absolute URL (`http://h`, `mailto:a@b`, `file:///x`); `http`/`https`/`ws`/`wss`/`ftp` also need a host, the port must be at most `65535`, and percent escapes must be well formed | relative references (`/x`, `//h/p`), `http://`, `http://h:99999`, `http://h/%`                                                 |
+| `email`                          | an `@` that is not the first character, followed later by a `.`                                                                                                                      | a value without both                                                                                                           |
+
+An empty value (`KEY=`) reads as "not set" in both languages, so there is no way to pass an explicitly empty string.
+
+**One deliberate asymmetry.** Go holds the full `int64` range, while TypeScript represents `int64` as a `number`. A
+value above `9007199254740991` (2^53−1) cannot be held exactly, so the TypeScript loader throws instead of silently
+loading a different number. A schema shared between both languages must stay inside that range; a Go-only schema does
+not have to.
+
 ## Field naming
 
 Env keys are converted to Go identifiers with `naming.GoFieldName`: non‑alphanumeric characters split words, every word
@@ -220,7 +243,9 @@ metadata as the Go output. Differences from the Go generator:
 - regexes are compiled with `new RegExp` — RE2-only constructs (e.g. `(?P<name>)`) are not supported and
   produce a generation warning
 
-The TypeScript API is experimental and may change. `tsc --strict` is verified in CI (job `ts-smoke`).
+The TypeScript API is experimental and may change. `tsc --strict` is verified in CI (job `ts-smoke`) and in the test
+suite, both with an explicit `--target es2020`: the generated file uses `Set`, `Number.parseInt` and
+`Array.prototype.includes`, and without a target `tsc` falls back to ES5 and rejects them.
 
 ## License
 

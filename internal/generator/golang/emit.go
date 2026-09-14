@@ -5,6 +5,7 @@ import (
 
 	"github.com/reglyph/g8n/internal/parser"
 	"github.com/reglyph/g8n/internal/printer"
+	"github.com/reglyph/g8n/internal/spec"
 )
 
 func (g *goGen) writeHeader(p *printer.Printer) error {
@@ -183,6 +184,24 @@ func (g *goGen) writeExpandHelper(p *printer.Printer) {
 	}
 
 	p.WriteRaw(expandHelperSource)
+	p.Blank()
+}
+
+func (g *goGen) writeFloatRx(p *printer.Printer) {
+	if !g.hasFloat {
+		return
+	}
+
+	p.Linef(floatRxSource, spec.FloatPattern)
+	p.Blank()
+}
+
+func (g *goGen) writeURLHelper(p *printer.Printer) {
+	if !g.hasURL {
+		return
+	}
+
+	p.Linef(urlHelperSource, spec.PortMax)
 	p.Blank()
 }
 

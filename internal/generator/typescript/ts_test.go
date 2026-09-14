@@ -317,5 +317,7 @@ func tsCheck(t *testing.T, src []byte) {
 		t.Fatal(err)
 	}
 
-	TSCompile(t, "--strict", "--noEmit", file)
+	// The target is pinned: without it tsc defaults to ES5 and rejects Set,
+	// Number.parseInt and Array.prototype.includes.
+	TSCompile(t, "--strict", "--noEmit", "--target", "es2020", file)
 }

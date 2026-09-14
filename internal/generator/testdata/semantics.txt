@@ -1,0 +1,174 @@
+# Runtime semantics corpus: one case per line as <KIND><TAB><VALUE><TAB><EXPECTED>.
+#
+# KIND matches a field of the schema in semantics_test.go. EXPECTED is one of:
+#   ok       both loaders must accept the value
+#   err      both loaders must reject it
+#   ts-range Go accepts, TypeScript refuses because a JavaScript number cannot
+#            hold the value exactly; see TestInt64BeyondSafeIntegerIsRejected.
+#
+# An empty VALUE means the variable is set to the empty string, which both
+# loaders read as "not set".
+
+
+FLOAT	1	ok
+FLOAT	1.5	ok
+FLOAT	-1.5	ok
+FLOAT	+1.5	ok
+FLOAT	.5	ok
+FLOAT	1.	ok
+FLOAT	1e3	ok
+FLOAT	1e-3	ok
+FLOAT	1E3	ok
+FLOAT	1e+3	ok
+FLOAT	1_000.5	err
+FLOAT	1_0.5	err
+FLOAT	0x1p2	err
+FLOAT	0X1P2	err
+FLOAT	0x1.8p1	err
+FLOAT	0b1.1p1	err
+FLOAT	1e400	err
+FLOAT	-1e400	err
+FLOAT	1e-400	ok
+FLOAT	1e309	err
+FLOAT	NaN	err
+FLOAT	nan	err
+FLOAT	-NaN	err
+FLOAT	NAN	err
+FLOAT	Inf	err
+FLOAT	inf	err
+FLOAT	+Inf	err
+FLOAT	-Inf	err
+FLOAT	Infinity	err
+FLOAT	infinity	err
+FLOAT	INF	err
+FLOAT	 1	err
+FLOAT	1 	err
+FLOAT	1 2	err
+FLOAT	1,5	err
+FLOAT	abc	err
+FLOAT	0	ok
+FLOAT	-0	ok
+FLOAT		ok
+FLOAT	1e	err
+
+INT64	1	ok
+INT64	+1	ok
+INT64	-1	ok
+INT64	0	ok
+INT64	9223372036854775807	ts-range
+INT64	-9223372036854775808	ts-range
+INT64	9223372036854775808	err
+INT64	99999999999999999999999	err
+INT64	1_000	err
+INT64	0x10	err
+INT64	010	ok
+INT64	 1	err
+INT64	1 	err
+INT64	1.0	err
+INT64	abc	err
+INT64	+0	ok
+INT64	-0	ok
+INT64		ok
+
+INT	1	ok
+INT	+1	ok
+INT	-1	ok
+INT	0	ok
+INT	2147483647	ok
+INT	2147483648	ok
+INT	9223372036854775807	ts-range
+INT	9223372036854775808	err
+INT	1_000	err
+INT	1.0	err
+INT	abc	err
+INT		ok
+
+BOOL	1	ok
+BOOL	0	ok
+BOOL	t	ok
+BOOL	T	ok
+BOOL	true	ok
+BOOL	TRUE	ok
+BOOL	True	ok
+BOOL	f	ok
+BOOL	F	ok
+BOOL	false	ok
+BOOL	FALSE	ok
+BOOL	False	ok
+BOOL	yes	err
+BOOL	no	err
+BOOL	on	err
+BOOL	off	err
+BOOL	2	err
+BOOL	01	err
+BOOL	true 	err
+BOOL	abc	err
+BOOL		ok
+
+PORT	1	ok
+PORT	65535	ok
+PORT	0	err
+PORT	65536	err
+PORT	-1	err
+PORT	8080	ok
+PORT	1_0	err
+PORT	+80	ok
+PORT	80.0	err
+PORT	abc	err
+PORT		ok
+
+URL	http://h	ok
+URL	https://h/p?q=1	ok
+URL	/x	err
+URL	//h/p	err
+URL	mailto:a@b	ok
+URL	file:///x	ok
+URL	ftp://h	ok
+URL	http://	err
+URL	://x	err
+URL	x	err
+URL	HTTP://H	ok
+URL	http://h:99999	err
+URL	urn:isbn:1	ok
+URL	http://h/a b	ok
+URL	http://h/%	err
+URL	http://h?q	ok
+URL	//	err
+URL	a/b	err
+URL	?x=1	err
+URL	#frag	err
+URL	http://h:65535	ok
+URL	http://h:0	ok
+URL	http://h:65536	err
+URL	http://h:abc	err
+URL	http://[::1]:8080	ok
+URL	http://user:pw@h/p	ok
+URL	ws://h	ok
+URL	wss://h/s	ok
+URL	data:text/plain,hi	ok
+URL	tel:+1234	ok
+URL	http://h/p#f	ok
+URL	https://xn--80ak6aa92e.com	ok
+URL	http://h/%41	ok
+URL	http://h/%zz	err
+URL	http://h/a%20b	ok
+URL	mailto:a%40b	ok
+URL	mailto:a%	err
+URL	http://h/a%2	err
+URL	http://h/p%25	ok
+URL	urn:x%41	ok
+URL	http://h/%%41	err
+URL	http://h/日本語	ok
+
+EMAIL	a@b.co	ok
+EMAIL	a@b	err
+EMAIL	a@b.	ok
+EMAIL	.@b.c	ok
+EMAIL	a@.c	err
+EMAIL	@b.c	err
+EMAIL	a@b..c	ok
+EMAIL	a b@c.d	ok
+EMAIL	a@	err
+EMAIL	a@b.c.d	ok
+EMAIL	a@@b.c	ok
+EMAIL	a@b@c.d	ok

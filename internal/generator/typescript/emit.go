@@ -151,6 +151,11 @@ func (g *tsGen) writeRegexVars(p *printer.Printer) {
 }
 
 func (g *tsGen) writeConversionHelpers(p *printer.Printer) {
+	if g.uses["float"] {
+		p.Linef("const floatValueRx = new RegExp(%s);", strconv.Quote(spec.FloatPattern))
+		p.Blank()
+	}
+
 	if g.uses["int"] {
 		p.WriteRaw(parseIntStrictSource)
 		p.Blank()
@@ -158,11 +163,6 @@ func (g *tsGen) writeConversionHelpers(p *printer.Printer) {
 
 	if g.uses["bool"] {
 		p.WriteRaw(parseBoolStrictSource)
-		p.Blank()
-	}
-
-	if g.uses["float"] {
-		p.WriteRaw(parseFloatStrictSource)
 		p.Blank()
 	}
 

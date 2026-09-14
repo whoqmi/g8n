@@ -169,22 +169,10 @@ func (g *tsGen) writeValueCheck(p *printer.Printer, f *parser.Field, src string)
 func (g *tsGen) writeAssignment(p *printer.Printer, f *parser.Field, target, src string) error {
 	switch f.Kind {
 	case spec.KindInt:
-		p.Linef("const n = parseIntStrict(%s);", src)
-		p.Line("if (n === null) {")
-		p.Indent()
-		g.writeConvError(p, f, "an integer", src)
-		p.Dedent()
-		p.Line("}")
-		p.Linef("%s = n;", target)
+		g.writeIntegerAssign(p, f, target, src, "an integer")
 
 	case spec.KindInt64:
-		p.Linef("const n = parseIntStrict(%s);", src)
-		p.Line("if (n === null) {")
-		p.Indent()
-		g.writeConvError(p, f, "an int64", src)
-		p.Dedent()
-		p.Line("}")
-		p.Linef("%s = n;", target)
+		g.writeIntegerAssign(p, f, target, src, "an int64")
 
 	case spec.KindPort:
 		p.Linef("const n = parseIntStrict(%s);", src)
@@ -210,10 +198,15 @@ func (g *tsGen) writeAssignment(p *printer.Printer, f *parser.Field, target, src
 		p.Linef("%s = b;", target)
 
 	case spec.KindFloat64:
-		p.Linef("const f = parseFloatStrict(%s);", src)
-		p.Line("if (f === null) {")
+		p.Linef("if (!floatValueRx.test(%s)) {", src)
 		p.Indent()
-		g.writeConvError(p, f, "a float64", src)
+		g.writeThrow(p, f, "value \"${"+src+"}\" is not a float64", "value is not a float64")
+		p.Dedent()
+		p.Line("}")
+		p.Linef("const f = Number(%s);", src)
+		p.Line("if (!Number.isFinite(f)) {")
+		p.Indent()
+		g.writeThrow(p, f, "value \"${"+src+"}\" is out of range for float64", "value is out of range for float64")
 		p.Dedent()
 		p.Line("}")
 		p.Linef("%s = f;", target)
@@ -242,36 +235,56 @@ func (g *tsGen) writeConstraints(p *printer.Printer, f *parser.Field, src string
 	}
 }
 
-func (g *tsGen) writeConvError(p *printer.Printer, f *parser.Field, what, src string) {
+// writeIntegerAssign parses an integer and then rejects values a double would round.
+func (g *tsGen) writeIntegerAssign(p *printer.Printer, f *parser.Field, target, src, what string) {
+	p.Linef("const n = parseIntStrict(%s);", src)
+	p.Line("if (n === null) {")
+	p.Indent()
+	g.writeConvError(p, f, what, src)
+	p.Dedent()
+	p.Line("}")
+	p.Line("if (!Number.isSafeInteger(n)) {")
+	p.Indent()
+	g.writePrecisionError(p, f, src)
+	p.Dedent()
+	p.Line("}")
+	p.Linef("%s = n;", target)
+}
+
+// writeThrow emits a load error, keeping the value itself out of the message for sensitive fields.
+func (g *tsGen) writeThrow(p *printer.Printer, f *parser.Field, msg, sensitiveMsg string) {
 	if f.Sensitive {
-		p.Linef("throw new Error('env: %s: value is not %s');", f.Key, what)
-	} else {
-		p.Linef("throw new Error(`env: %s: value \"${%s}\" is not %s`);", f.Key, src, what)
+		p.Line("throw new Error('env: " + f.Key + ": " + sensitiveMsg + "');")
+		return
 	}
+
+	p.Line("throw new Error(`env: " + f.Key + ": " + msg + "`);")
+}
+
+func (g *tsGen) writeConvError(p *printer.Printer, f *parser.Field, what, src string) {
+	g.writeThrow(p, f, "value \"${"+src+"}\" is not "+what, "value is not "+what)
+}
+
+// writePrecisionError rejects values a double cannot hold exactly, which would
+// otherwise be silently rounded.
+func (g *tsGen) writePrecisionError(p *printer.Printer, f *parser.Field, src string) {
+	g.writeThrow(p, f,
+		"value \"${"+src+"}\" is out of the range a JavaScript number represents exactly",
+		"value is out of the range a JavaScript number represents exactly")
 }
 
 func (g *tsGen) writePortError(p *printer.Printer, f *parser.Field) {
-	if f.Sensitive {
-		p.Linef("throw new Error('env: %s: port is out of range %d..%d');", f.Key, spec.PortMin, spec.PortMax)
-	} else {
-		p.Linef("throw new Error(`env: %s: port ${n} is out of range %d..%d`);", f.Key, spec.PortMin, spec.PortMax)
-	}
+	g.writeThrow(p, f,
+		fmt.Sprintf("port ${n} is out of range %d..%d", spec.PortMin, spec.PortMax),
+		fmt.Sprintf("port is out of range %d..%d", spec.PortMin, spec.PortMax))
 }
 
 func (g *tsGen) writeURLError(p *printer.Printer, f *parser.Field, src string) {
-	if f.Sensitive {
-		p.Linef("throw new Error('env: %s: value is not a valid URL');", f.Key)
-	} else {
-		p.Linef("throw new Error(`env: %s: value \"${%s}\" is not a valid URL`);", f.Key, src)
-	}
+	g.writeThrow(p, f, "value \"${"+src+"}\" is not a valid URL", "value is not a valid URL")
 }
 
 func (g *tsGen) writeEmailError(p *printer.Printer, f *parser.Field, src string) {
-	if f.Sensitive {
-		p.Linef("throw new Error('env: %s: value is not a valid email');", f.Key)
-	} else {
-		p.Linef("throw new Error(`env: %s: value \"${%s}\" is not a valid email`);", f.Key, src)
-	}
+	g.writeThrow(p, f, "value \"${"+src+"}\" is not a valid email", "value is not a valid email")
 }
 
 func (g *tsGen) writeEnumError(p *printer.Printer, f *parser.Field, src string) {
@@ -283,9 +296,7 @@ func (g *tsGen) writeEnumError(p *printer.Printer, f *parser.Field, src string) 
 
 	allowed := "[" + strings.Join(quoted, ", ") + "]"
 
-	if f.Sensitive {
-		p.Linef("throw new Error('env: %s: value is not in the allowed list %s');", f.Key, allowed)
-	} else {
-		p.Linef("throw new Error(`env: %s: value \"${%s}\" is not in the allowed list %s`);", f.Key, src, allowed)
-	}
+	g.writeThrow(p, f,
+		"value \"${"+src+"}\" is not in the allowed list "+allowed,
+		"value is not in the allowed list "+allowed)
 }

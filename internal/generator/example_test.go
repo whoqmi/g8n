@@ -38,7 +38,7 @@ func TestExampleSchemaGeneratesValidCode(t *testing.T) {
 
 	writeTemp(t, tsFile, string(tsSrc))
 
-	typescript.TSCompile(t, "--strict", "--noEmit", tsFile)
+	typescript.TSCompile(t, "--strict", "--noEmit", "--target", "es2020", tsFile)
 }
 
 // buildGo compiles the generated package the way a user's module would.

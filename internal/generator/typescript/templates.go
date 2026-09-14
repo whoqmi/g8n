@@ -39,24 +39,12 @@ const parseBoolStrictSource = `function parseBoolStrict(value: string): boolean 
 }
 `
 
-const parseFloatStrictSource = `function parseFloatStrict(value: string): number | null {
-  if (/^[+-]?nan$/i.test(value)) {
-    return Number.NaN;
-  }
-
-  if (/^[+-]?(inf|infinity)$/i.test(value)) {
-    return value.startsWith("-") ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
-  }
-
-  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(value)) {
-    return null;
-  }
-
-  return Number(value);
-}
-`
-
 const isValidURLSource = `function isValidUrl(value: string): boolean {
+  // A stray percent escape is malformed, though the URL constructor lets it through.
+  if (/%(?![0-9A-Fa-f]{2})/.test(value)) {
+    return false;
+  }
+
   try {
     new URL(value);
     return true;

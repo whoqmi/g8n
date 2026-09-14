@@ -169,8 +169,7 @@ func (g *goGen) writeParseAndAssign(p *printer.Printer, f *parser.Field, target,
 		g.assignPointerOrValue(p, target, "n", ptr)
 
 	case spec.KindFloat64:
-		p.Linef("fv, convErr := strconv.ParseFloat(%s, 64)", src)
-		constraints.WriteConvCheck(p, f, "a float64", src)
+		g.writeFloatParse(p, f, src)
 		g.assignPointerOrValue(p, target, "fv", ptr)
 
 	default:
@@ -178,6 +177,23 @@ func (g *goGen) writeParseAndAssign(p *printer.Printer, f *parser.Field, target,
 	}
 
 	return nil
+}
+
+// writeFloatParse rejects the Go source literals strconv accepts, then parses
+// the value so that only a range error can remain.
+func (g *goGen) writeFloatParse(p *printer.Printer, f *parser.Field, src string) {
+	p.Linef("if !floatValueRx.MatchString(%s) {", src)
+	p.Indent()
+	constraints.WriteValueError(p, f, "value is not a float64", "value %q is not a float64", src, "")
+	p.Dedent()
+	p.Line("}")
+
+	p.Linef("fv, convErr := strconv.ParseFloat(%s, 64)", src)
+	p.Line("if convErr != nil {")
+	p.Indent()
+	constraints.WriteValueError(p, f, "value is out of range for float64", "value %q is out of range for float64", src, "")
+	p.Dedent()
+	p.Line("}")
 }
 
 func (g *goGen) assignPointerOrValue(p *printer.Printer, target, name string, ptr bool) {
@@ -192,7 +208,7 @@ func (g *goGen) assignPointerOrValue(p *printer.Printer, target, name string, pt
 func (g *goGen) writeValueCheck(p *printer.Printer, f *parser.Field, src string) error {
 	switch f.Kind {
 	case spec.KindURL:
-		p.Linef("if _, convErr := url.ParseRequestURI(%s); convErr != nil {", src)
+		p.Linef("if !isValidURL(%s) {", src)
 		p.Indent()
 		constraints.WriteValueError(p, f, "value is not a valid URL", "value %q is not a valid URL", src, "")
 		p.Dedent()

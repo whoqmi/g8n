@@ -128,13 +128,13 @@ func loadFromMap(m map[string]string) (Env, error) {
 	{
 		if v, ok := m["API_URL"]; ok && v != "" {
 			v = expandVars(v, m)
-			if _, convErr := url.ParseRequestURI(v); convErr != nil {
+			if !isValidURL(v) {
 				return e, fmt.Errorf("env: API_URL: value %q is not a valid URL", v)
 			}
 			e.ApiUrl = &v
 		} else {
 			t := expandVars("http://localhost", m)
-			if _, convErr := url.ParseRequestURI(t); convErr != nil {
+			if !isValidURL(t) {
 				return e, fmt.Errorf("env: API_URL: value %q is not a valid URL", t)
 			}
 			e.ApiUrl = &t
@@ -154,9 +154,12 @@ func loadFromMap(m map[string]string) (Env, error) {
 	}
 	{
 		if v, ok := m["JITTER"]; ok && v != "" {
+			if !floatValueRx.MatchString(v) {
+				return e, fmt.Errorf("env: JITTER: value %q is not a float64", v)
+			}
 			fv, convErr := strconv.ParseFloat(v, 64)
 			if convErr != nil {
-				return e, fmt.Errorf("env: JITTER: value %q is not a float64: %w", v, convErr)
+				return e, fmt.Errorf("env: JITTER: value %q is out of range for float64", v)
 			}
 			e.Jitter = &fv
 		} else {
@@ -237,4 +240,41 @@ func expandVars(s string, m map[string]string) string {
 
 		return ref
 	})
+}
+
+var floatValueRx = regexp.MustCompile("^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$")
+
+var hostSchemes = map[string]struct{}{"http": {}, "https": {}, "ws": {}, "wss": {}, "ftp": {}}
+
+// isValidURL reports whether s is an absolute URL with a valid host, port and
+// escapes, matching what the TypeScript loader accepts.
+func isValidURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+
+	if !u.IsAbs() {
+		return false
+	}
+
+	// url.Parse leaves the opaque part unvalidated, so mailto:a% would slip through.
+	if u.Opaque != "" {
+		if _, err := url.PathUnescape(u.Opaque); err != nil {
+			return false
+		}
+	}
+
+	if _, ok := hostSchemes[strings.ToLower(u.Scheme)]; ok && u.Hostname() == "" {
+		return false
+	}
+
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n > 65535 {
+			return false
+		}
+	}
+
+	return true
 }

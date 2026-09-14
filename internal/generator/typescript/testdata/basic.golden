@@ -133,6 +133,9 @@ function loadFromMap(m: Record<string, string | undefined>): Env {
 			if (n === null) {
 				throw new Error(`env: MAX_UPLOAD_BYTES: value "${v}" is not an int64`);
 			}
+			if (!Number.isSafeInteger(n)) {
+				throw new Error(`env: MAX_UPLOAD_BYTES: value "${v}" is out of the range a JavaScript number represents exactly`);
+			}
 			e.maxUploadBytes = n;
 		} else {
 			e.maxUploadBytes = 1048576;
@@ -141,9 +144,12 @@ function loadFromMap(m: Record<string, string | undefined>): Env {
 	{
 		const v = m["JITTER"];
 		if (v !== undefined && v !== "") {
-			const f = parseFloatStrict(v);
-			if (f === null) {
+			if (!floatValueRx.test(v)) {
 				throw new Error(`env: JITTER: value "${v}" is not a float64`);
+			}
+			const f = Number(v);
+			if (!Number.isFinite(f)) {
+				throw new Error(`env: JITTER: value "${v}" is out of range for float64`);
 			}
 			e.jitter = f;
 		} else {
@@ -222,6 +228,8 @@ function expandVars(s: string, m: Record<string, string | undefined>): string {
   });
 }
 
+const floatValueRx = new RegExp("^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$");
+
 function parseIntStrict(value: string): number | null {
   if (!/^[+-]?\d+$/.test(value)) {
     return null;
@@ -244,23 +252,12 @@ function parseBoolStrict(value: string): boolean | null {
   return null;
 }
 
-function parseFloatStrict(value: string): number | null {
-  if (/^[+-]?nan$/i.test(value)) {
-    return Number.NaN;
-  }
-
-  if (/^[+-]?(inf|infinity)$/i.test(value)) {
-    return value.startsWith("-") ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
-  }
-
-  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(value)) {
-    return null;
-  }
-
-  return Number(value);
-}
-
 function isValidUrl(value: string): boolean {
+  // A stray percent escape is malformed, though the URL constructor lets it through.
+  if (/%(?![0-9A-Fa-f]{2})/.test(value)) {
+    return false;
+  }
+
   try {
     new URL(value);
     return true;

@@ -167,6 +167,7 @@ func TestComputeUses(t *testing.T) {
 		{Key: "E", Kind: spec.KindString, Regex: "^x"},
 		{Key: "F", Kind: spec.KindString, Sensitive: true},
 		{Key: "G", Kind: spec.KindString, Required: true, HasDefault: true},
+		{Key: "H", Kind: spec.KindFloat64},
 	}}}
 
 	if err := g.computeUses(); err != nil {
@@ -185,6 +186,18 @@ func TestComputeUses(t *testing.T) {
 
 	if !g.hasExpand {
 		t.Error("hasExpand = false, want true")
+	}
+
+	if !g.hasFloat || !g.hasURL {
+		t.Errorf("hasFloat = %v, hasURL = %v, want both true", g.hasFloat, g.hasURL)
+	}
+}
+
+func TestComputeUsesRejectsUnknownKind(t *testing.T) {
+	g := &goGen{schema: &parser.Schema{Fields: []*parser.Field{{Key: "A", Kind: spec.Kind(99)}}}}
+
+	if err := g.computeUses(); err == nil || !strings.Contains(err.Error(), "unknown kind") {
+		t.Fatalf("want unknown kind error, got %v", err)
 	}
 }
 

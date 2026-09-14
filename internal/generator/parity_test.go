@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -64,16 +65,45 @@ func TestParityGoTS(t *testing.T) {
 			{name: "bad url", env: map[string]string{"API_KEY": "x", "API_URL": "not-a-url"},
 				errGo: `env: API_URL: value "not-a-url" is not a valid URL`,
 				errTS: `env: API_URL: value "not-a-url" is not a valid URL`},
+			{name: "relative url", env: map[string]string{"API_KEY": "x", "API_URL": "/x"},
+				errGo: `env: API_URL: value "/x" is not a valid URL`,
+				errTS: `env: API_URL: value "/x" is not a valid URL`},
+			{name: "hostless url", env: map[string]string{"API_KEY": "x", "API_URL": "http://"},
+				errGo: `env: API_URL: value "http://" is not a valid URL`,
+				errTS: `env: API_URL: value "http://" is not a valid URL`},
+			{name: "url port overflow", env: map[string]string{"API_KEY": "x", "API_URL": "http://h:99999"},
+				errGo: `env: API_URL: value "http://h:99999" is not a valid URL`,
+				errTS: `env: API_URL: value "http://h:99999" is not a valid URL`},
+			{name: "url stray escape", env: map[string]string{"API_KEY": "x", "API_URL": "http://h/%"},
+				errGo: `env: API_URL: value "http://h/%" is not a valid URL`,
+				errTS: `env: API_URL: value "http://h/%" is not a valid URL`},
+			{name: "url with percent escape", env: map[string]string{"API_KEY": "x", "API_URL": "http://h/a%20b"}},
+			{name: "opaque url", env: map[string]string{"API_KEY": "x", "API_URL": "mailto:a@b"}},
 			{name: "bad int64", env: map[string]string{"API_KEY": "x", "MAX_UPLOAD_BYTES": "abc"},
 				errGo: `env: MAX_UPLOAD_BYTES: value "abc" is not an int64: strconv.ParseInt: parsing "abc": invalid syntax`,
 				errTS: `env: MAX_UPLOAD_BYTES: value "abc" is not an int64`},
 			{name: "bad float", env: map[string]string{"API_KEY": "x", "JITTER": "abc"},
-				errGo: `env: JITTER: value "abc" is not a float64: strconv.ParseFloat: parsing "abc": invalid syntax`,
+				errGo: `env: JITTER: value "abc" is not a float64`,
 				errTS: `env: JITTER: value "abc" is not a float64`},
-			{name: "inf float", env: map[string]string{"API_KEY": "x", "JITTER": "Inf"},
+			{name: "go literal float", env: map[string]string{"API_KEY": "x", "JITTER": "0x1p2"},
+				errGo: `env: JITTER: value "0x1p2" is not a float64`,
+				errTS: `env: JITTER: value "0x1p2" is not a float64`},
+			{name: "underscored float", env: map[string]string{"API_KEY": "x", "JITTER": "1_000.5"},
+				errGo: `env: JITTER: value "1_000.5" is not a float64`,
+				errTS: `env: JITTER: value "1_000.5" is not a float64`},
+			{name: "float overflow", env: map[string]string{"API_KEY": "x", "JITTER": "1e400"},
+				errGo: `env: JITTER: value "1e400" is out of range for float64`,
+				errTS: `env: JITTER: value "1e400" is out of range for float64`},
+			{name: "infinite float", env: map[string]string{"API_KEY": "x", "JITTER": "Inf"},
+				errGo: `env: JITTER: value "Inf" is not a float64`,
+				errTS: `env: JITTER: value "Inf" is not a float64`},
+			{name: "nan float", env: map[string]string{"API_KEY": "x", "JITTER": "NaN"},
+				errGo: `env: JITTER: value "NaN" is not a float64`,
+				errTS: `env: JITTER: value "NaN" is not a float64`},
+			{name: "negative zero", env: map[string]string{"API_KEY": "x", "JITTER": "-0"},
 				values: `{"adminemail":null,"apikey":"x","apiurl":"http://localhost","appenv":"dev",` +
 					`"appurl":"${DB_HOST}-primary","dbhost":"db","dbport":5432,"debug":false,` +
-					`"greeting":"hello","jitter":"Inf","maxuploadbytes":1048576,"optionalnodefault":null}`},
+					`"greeting":"hello","jitter":0,"maxuploadbytes":1048576,"optionalnodefault":null}`},
 			{name: "bad bool", env: map[string]string{"API_KEY": "x", "DEBUG": "maybe"},
 				errGo: `env: DEBUG: value "maybe" is not a boolean: strconv.ParseBool: parsing "maybe": invalid syntax`,
 				errTS: `env: DEBUG: value "maybe" is not a boolean`},
@@ -112,7 +142,7 @@ func TestParityGoTS(t *testing.T) {
 				errGo: "env: WEB_PORT: port 99999 is out of range 1..65535",
 				errTS: "env: WEB_PORT: port 99999 is out of range 1..65535"},
 			{name: "bad float", env: map[string]string{"RATIO": "x"},
-				errGo: `env: RATIO: value "x" is not a float64: strconv.ParseFloat: parsing "x": invalid syntax`,
+				errGo: `env: RATIO: value "x" is not a float64`,
 				errTS: `env: RATIO: value "x" is not a float64`},
 		}},
 	}
@@ -136,22 +166,19 @@ func TestParityGoTS(t *testing.T) {
 
 			for _, sc := range c.scenes {
 				t.Run(sc.name, func(t *testing.T) {
-					statusGo, bodyGo := splitOutcome(t, loadGo(t, goSrc, sc.env))
-					statusTS, bodyTS := splitOutcome(t, loadTS(t, tsSrc, sc.env))
+					// The Go half is asserted before the TypeScript half runs: a missing
+					// tsc skips the subtest, and a skip must not hide a Go failure.
+					statusGo, bodyGo := splitOutcome(loadGo(t, goSrc, sc.env))
+					checkOutcome(t, "go", sc.errGo, statusGo, bodyGo)
+
+					statusTS, bodyTS := splitOutcome(loadTS(t, tsSrc, sc.env))
+					checkOutcome(t, "ts", sc.errTS, statusTS, bodyTS)
 
 					if statusGo != statusTS {
 						t.Fatalf("outcome differs: go %s %q, ts %s %q", statusGo, bodyGo, statusTS, bodyTS)
 					}
 
 					if sc.errGo != "" {
-						if bodyGo != sc.errGo {
-							t.Errorf("go error = %q, want %q", bodyGo, sc.errGo)
-						}
-
-						if bodyTS != sc.errTS {
-							t.Errorf("ts error = %q, want %q", bodyTS, sc.errTS)
-						}
-
 						return
 					}
 
@@ -170,10 +197,12 @@ func TestParityGoTS(t *testing.T) {
 	}
 }
 
-// goHarness dumps the loaded Env as a JSON object keyed by the env tag.
+// goHarness reads one JSON env object per stdin line and dumps each loaded Env
+// as a JSON object keyed by the env tag.
 const goHarness = `package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -182,13 +211,33 @@ import (
 )
 
 func main() {
-	e, err := LoadFrom(os.Args[1:])
-	if err != nil {
-		fmt.Println("err " + err.Error())
-		return
-	}
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
-	fmt.Println("ok " + dump(e))
+	for sc.Scan() {
+		if len(sc.Bytes()) == 0 {
+			continue
+		}
+
+		var m map[string]string
+		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+			fmt.Println("err harness: " + err.Error())
+			continue
+		}
+
+		environ := make([]string, 0, len(m))
+		for k, v := range m {
+			environ = append(environ, k+"="+v)
+		}
+
+		e, err := LoadFrom(environ)
+		if err != nil {
+			fmt.Println("err " + err.Error())
+			continue
+		}
+
+		fmt.Println("ok " + dump(e))
+	}
 }
 
 func dump(env any) string {
@@ -224,7 +273,8 @@ func dump(env any) string {
 	return string(b)
 }
 
-// finiteFloat spells out the values encoding/json refuses to encode.
+// finiteFloat spells out the values encoding/json refuses to encode, and folds
+// the negative zero onto zero, which the two languages merely print differently.
 func finiteFloat(f float64) any {
 	switch {
 	case math.IsInf(f, 1):
@@ -233,6 +283,8 @@ func finiteFloat(f float64) any {
 		return "-Inf"
 	case math.IsNaN(f):
 		return "NaN"
+	case f == 0:
+		return float64(0)
 	default:
 		return f
 	}
@@ -240,8 +292,9 @@ func finiteFloat(f float64) any {
 `
 
 // tsHarness mirrors goHarness so both payloads are directly comparable.
-const tsHarness = `const m = require(process.argv[1]);
-const env = JSON.parse(process.argv[2]);
+const tsHarness = `const fs = require("node:fs");
+// argv[1] is this harness; the compiled module arrives as argv[2].
+const m = require(process.argv[2]);
 
 const dump = (e) => {
   const out = {};
@@ -257,15 +310,28 @@ const dump = (e) => {
   return JSON.stringify(out);
 };
 
-try {
-  console.log("ok " + dump(m.LoadFrom(env)));
-} catch (e) {
-  console.log("err " + e.message);
+for (const line of fs.readFileSync(0, "utf8").split("\n")) {
+  if (!line.trim()) {
+    continue;
+  }
+
+  try {
+    console.log("ok " + dump(m.LoadFrom(JSON.parse(line))));
+  } catch (err) {
+    console.log("err " + err.message);
+  }
 }
 `
 
-// loadGo compiles the generated Go next to the harness and runs them together.
+// loadGo compiles the generated Go next to the harness and runs one case through it.
 func loadGo(t *testing.T, src []byte, env map[string]string) string {
+	t.Helper()
+
+	return loadGoBatch(t, src, []map[string]string{env})[0]
+}
+
+// loadGoBatch feeds every case through a single build of the generated Go.
+func loadGoBatch(t *testing.T, src []byte, cases []map[string]string) []string {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -283,43 +349,94 @@ func loadGo(t *testing.T, src []byte, env map[string]string) string {
 	writeTemp(t, envFile, generated)
 	writeTemp(t, harnessFile, goHarness)
 
-	args := append([]string{"run", envFile, harnessFile}, envArgs(env)...)
+	// #nosec G204 -- fixed args, only the temp file paths vary
+	cmd := exec.Command("go", "run", envFile, harnessFile)
+	cmd.Stdin = strings.NewReader(encodeCases(t, cases))
 
-	// #nosec G204 -- args are the test's own env pairs
-	out, err := exec.Command("go", args...).CombinedOutput()
+	stdout, stderr, err := runHarness(cmd)
 	if err != nil {
-		t.Fatalf("go run: %v\n%s", err, out)
+		t.Fatalf("go run: %v\n%s%s", err, stdout, stderr)
 	}
 
-	return strings.TrimSpace(string(out))
+	return splitLines(t, stdout, len(cases))
 }
 
-// loadTS type-checks the generated TypeScript, compiles it to CommonJS and runs the loader in node.
+// loadTS type-checks the generated TypeScript, compiles it to CommonJS and runs one case through it.
 func loadTS(t *testing.T, src []byte, env map[string]string) string {
+	t.Helper()
+
+	return loadTSBatch(t, src, []map[string]string{env})[0]
+}
+
+// loadTSBatch feeds every case through a single build of the generated TypeScript.
+func loadTSBatch(t *testing.T, src []byte, cases []map[string]string) []string {
 	t.Helper()
 
 	dir := t.TempDir()
 	tsFile := filepath.Join(dir, "env.ts")
+	harnessFile := filepath.Join(dir, "harness.js")
 
 	writeTemp(t, tsFile, string(src))
+	writeTemp(t, harnessFile, tsHarness)
 
 	// #nosec G204 -- fixed args, only the temp file path varies
 	typescript.TSCompile(t, "--module", "commonjs", "--target", "es2020", tsFile)
 
-	envJSON, err := json.Marshal(env)
+	// #nosec G204 -- fixed args, only the temp file path varies
+	cmd := exec.Command("node", harnessFile, filepath.Join(dir, "env.js"))
+	cmd.Stdin = strings.NewReader(encodeCases(t, cases))
+
+	stdout, stderr, err := runHarness(cmd)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("node: %v\n%s%s", err, stdout, stderr)
 	}
 
-	// #nosec G204 -- fixed args, only the temp file path and env JSON vary
-	cmd := exec.Command("node", "-e", tsHarness, filepath.Join(dir, "env.js"), string(envJSON))
+	return splitLines(t, stdout, len(cases))
+}
 
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("node: %v\n%s", err, out)
+// runHarness keeps the harness result and its diagnostics apart, so a warning on
+// stderr cannot be mistaken for a result line.
+func runHarness(cmd *exec.Cmd) (stdout, stderr string, err error) {
+	var out, errBuf bytes.Buffer
+
+	cmd.Stdout = &out
+	cmd.Stderr = &errBuf
+
+	err = cmd.Run()
+
+	return out.String(), errBuf.String(), err
+}
+
+// encodeCases renders the cases in the harness protocol: one JSON object per line.
+func encodeCases(t *testing.T, cases []map[string]string) string {
+	t.Helper()
+
+	var b strings.Builder
+
+	for _, c := range cases {
+		line, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		b.Write(line)
+		b.WriteByte('\n')
 	}
 
-	return strings.TrimSpace(string(out))
+	return b.String()
+}
+
+// splitLines returns exactly want lines, so a harness that stops early is caught.
+func splitLines(t *testing.T, out string, want int) []string {
+	t.Helper()
+
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+
+	if len(lines) != want {
+		t.Fatalf("harness produced %d lines, want %d:\n%s", len(lines), want, out)
+	}
+
+	return lines
 }
 
 func writeTemp(t *testing.T, path, content string) {
@@ -331,29 +448,33 @@ func writeTemp(t *testing.T, path, content string) {
 	}
 }
 
-func envArgs(env map[string]string) []string {
-	args := make([]string, 0, len(env))
+// checkOutcome asserts one loader's status and, on failure, its exact message.
+func checkOutcome(t *testing.T, lang, wantErr, status, body string) {
+	t.Helper()
 
-	for k, v := range env {
-		args = append(args, k+"="+v)
+	if wantErr == "" {
+		if status != "ok" {
+			t.Errorf("%s failed to load: %q", lang, body)
+		}
+
+		return
 	}
 
-	return args
+	if status != "err" {
+		t.Errorf("%s loaded %q, want error %q", lang, body, wantErr)
+		return
+	}
+
+	if body != wantErr {
+		t.Errorf("%s error = %q, want %q", lang, body, wantErr)
+	}
 }
 
 // splitOutcome separates a loader payload into its status and its detail.
-func splitOutcome(t *testing.T, out string) (string, string) {
-	t.Helper()
+func splitOutcome(out string) (string, string) {
+	status, detail, _ := strings.Cut(out, " ")
 
-	for _, status := range []string{"ok", "err"} {
-		if strings.HasPrefix(out, status+" ") {
-			return status, strings.TrimPrefix(out, status+" ")
-		}
-	}
-
-	t.Fatalf("unexpected loader output %q", out)
-
-	return "", ""
+	return status, detail
 }
 
 // canonicalValues folds the Go and TypeScript payloads onto one key space, so the
